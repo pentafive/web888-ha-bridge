@@ -5,11 +5,11 @@ Web-888 API Discovery Script
 Run this against a real Web-888 to discover available endpoints and data formats.
 
 Usage:
-    python discover_api.py <host> [port]
+    python tools/discover_api.py <host> [port]
 
 Example:
-    python discover_api.py 10.1.1.197
-    python discover_api.py 10.1.1.197 8073
+    python tools/discover_api.py 192.168.1.100
+    python tools/discover_api.py 192.168.1.100 8073
 """
 
 import asyncio
@@ -144,7 +144,7 @@ async def test_websocket(host: str, port: int = 8073):
                         print(f"    Binary: {len(msg)} bytes, header: {msg[:10].hex()}")
                     else:
                         print(f"    Text: {msg[:100]}...")
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 print("    (timeout waiting for messages)")
 
             print("  WebSocket test complete!")

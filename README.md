@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg" alt="HACS Custom"></a>
-  <a href="https://github.com/pentafive/web888-ha-bridge/blob/main/LICENSE"><img src="https://img.shields.io/github/license/pentafive/web888-ha-bridge" alt="License"></a>
+  <a href="https://www.home-assistant.io/integrations/marketplace"><img src="https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg" alt="Home Assistant Marketplace"></a>
+  <a href="https://github.com/pentafive/web888-ha-bridge/blob/master/LICENSE"><img src="https://img.shields.io/github/license/pentafive/web888-ha-bridge" alt="License"></a>
   <a href="https://buymeacoffee.com/pentafive"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?logo=buymeacoffee" alt="Buy Me a Coffee"></a>
 </p>
 
@@ -17,7 +17,7 @@ Monitor your [Web-888 SDR](https://www.rx-888.com/web/) software-defined radio r
 - **Signal Quality** - SNR measurements for all bands and HF
 - **Channel Activity** - Frequency, mode, and decode counts per channel (WebSocket mode)
 - **System Health** - ADC overflow, antenna status, device status
-- **Two Deployment Options** - Native HACS integration or Docker/MQTT bridge
+- **Two Deployment Options** - Native Home Assistant integration or Docker/MQTT bridge
 
 ## Supported Hardware
 
@@ -28,17 +28,22 @@ This integration works with **Web-888 SDR** receivers from the RX-888 project:
 
 ## Installation
 
-### Option 1: HACS (Recommended)
+### Option 1: Home Assistant Integration (Recommended)
 
-1. Open HACS in Home Assistant
-2. Click the three dots menu → **Custom repositories**
-3. Add `https://github.com/pentafive/web888-ha-bridge` as an **Integration**
-4. Search for "Web-888 SDR Monitor" and install
-5. Restart Home Assistant
-6. Go to **Settings → Devices & Services → Add Integration**
-7. Search for "Web-888 SDR Monitor" and configure
+<!-- ha-marketplace:exclude-start -->
+Install it from the Home Assistant Marketplace:
 
-### Option 2: Docker/MQTT Bridge
+1. Open **Settings → Marketplace** (Home Assistant 2026.11 or newer; on older versions, open **HACS**)
+2. Search for "Web-888 SDR Monitor" and install it
+3. Restart Home Assistant if asked (HACS always needs a restart)
+
+Then set it up:
+<!-- ha-marketplace:exclude-end -->
+
+1. Go to **Settings → Devices & Services → Add Integration**
+2. Search for "Web-888 SDR Monitor" and configure
+
+### Option 2: Docker/MQTT Bridge (standalone alternative)
 
 For users who prefer container deployment or need MQTT-based integration:
 
@@ -79,9 +84,11 @@ For users who prefer container deployment or need MQTT-based integration:
 | **HTTP** | None required | Basic status, GPS, SNR, users |
 | **WebSocket** | Admin password | Full data including CPU temp, channels, grid square |
 
+**Sharing the admin connection:** the Web-888 allows one primary admin connection at a time. In WebSocket mode the integration normally holds it, so the device's own admin page will say *"Another admin connection already open"* and offer **Kick other admin**. Use that button: the integration reconnects by itself as a secondary connection and keeps receiving the same data.
+
 ## Configuration
 
-### HACS Integration
+### Home Assistant Integration
 
 Configure via the UI - no YAML required:
 
@@ -139,7 +146,7 @@ See `examples/` directory for more dashboard configurations.
 ## Requirements
 
 - **Web-888 SDR** with network connectivity
-- **Home Assistant** 2024.1.0 or newer (for HACS)
+- **Home Assistant** 2024.12 or newer (for the integration)
 
 ### For Docker Bridge Only
 
@@ -174,9 +181,10 @@ See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 | Version | Type | Description |
 |---------|------|-------------|
-| 1.2.2 | HACS | WebSocket log noise reduction, exponential reconnect backoff |
-| 1.2.1 | HACS | Entity category fix, connection stability improvements |
-| 1.2.0 | HACS | Full device config exposure, feature flag sensors |
+| 1.2.3 | Both | Stable WebSocket connection (keepalive), secondary admin connections, corrected sensor state classes, Marketplace metadata |
+| 1.2.2 | Integration | WebSocket log noise reduction, exponential reconnect backoff |
+| 1.2.1 | Integration | Entity category fix, connection stability improvements |
+| 1.2.0 | Integration | Full device config exposure, feature flag sensors |
 | 1.1.0 | Both | Hybrid mode, thermal monitoring, satellite sensors |
 | 1.0.0 | Both | Initial release with HTTP and WebSocket support |
 

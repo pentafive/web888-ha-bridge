@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-12-19
+
+### Fixed
+
+- **WebSocket connection dropped every 30 seconds** - Since v1.2.1 the client sent WebSocket ping frames (20 s interval, 10 s timeout). The Web-888 does not answer them, so the `websockets` library closed every connection about 30 seconds after it opened, and the integration reconnected roughly once a minute per receiver. Pings are now off, and the client sends the device protocol's own `SET keepalive` about every 10 seconds, which the server needs to keep an admin connection open past 60 seconds. The device answers each keepalive, so a receiver that vanishes without closing the connection (power loss, pulled cable) is now noticed after 45 seconds of silence.
+
+- **"Authentication response not received" when the admin page is open** - The Web-888 allows one primary admin connection. A second one is accepted with status `badp=7`, sent after the configuration instead of before it. The client waited only 0.3 seconds per message and treated any non-zero status as a wrong password. It now waits up to 2 seconds for the reply, connects as a secondary admin connection on `badp=7` (config and stats still arrive), and reports the real reason for other rejections.
+
+- **Sequence Errors showed network bandwidth** - The sensor read the wrong field of the device's statistics (`as`, total bandwidth in kB/s) and so hovered around the receiver's throughput. It now reads the sequence error count (`ae`). Expect its value to drop, usually to 0.
+
+- **A failed `/status` request dropped a healthy WebSocket** - In WebSocket mode the extra HTTP status request could mark the client disconnected while the socket was fine, forcing a reconnect. The socket alone now decides the connection state.
+
+- **Reconnect warnings never quietened down** - The failure count was reset on every successful reconnect, so a link that kept dropping logged a WARNING each cycle and never backed off. The count now starts over only after a connection has stayed up for 3 minutes, measured to the last message received. Failed connection attempts and errors during an update are counted too, and failed attempts no longer log a traceback.
+
+- **Old connection left open** - The previous connection and its tasks are now closed before reconnecting, on shutdown, and after the connection test in the setup dialog (which could hold the device's admin slot for a minute after a timeout). Cleanup finishes even if the device never completes the close, and an integration that is unloaded while waiting to reconnect no longer reconnects. The Docker bridge now closes the old connection before it reconnects.
+
+- **Sensors wrongly marked as counters** - Total Decodes, FT8 Total Decodes, WSPR Total Decodes, the per-channel Decoded sensors, Sequence Errors and Audio Underruns used state class `total_increasing`, but the device sums them over the channels active at that moment, so they go down when a channel restarts. Home Assistant logged "state is not strictly increasing" and inflated their long-term statistics. They are now `measurement`. If *Developer tools → Statistics* flags one of these entities after the update, accept the fix it offers.
+
+- **Slow connects reported as timeouts** - All stages of connecting now share one 8-second budget, with optional steps skipped when it runs out, and closing a rejected connection is limited to 2 seconds. A slow device no longer turns a valid login, or a wrong password, into "timeout".
+
+### Changed
+
+- **Docker bridge shares the integration's client** - `web888_client.py` at the repository root was an older, separate copy. The Docker image now uses the same client as the Home Assistant integration, so it gets these connection fixes and every parser improvement since v1.1.0. MQTT topics and entities are unchanged. Status is published when the device sends data, not on every keepalive reply.
+- Options flow no longer uses the phased-out `OptionsFlowWithConfigEntry` base class.
+- Minimum Home Assistant version is now **2024.12** (`hacs.json`). Running the Docker bridge outside its container needs Python 3.11 or newer.
+- `aiohttp` removed from the manifest requirements (Home Assistant already provides it).
+- Development probe scripts moved from the repository root to `tools/`.
+
+### Added
+
+- **Marketplace metadata** - `categories` and `connectivity` in the manifest, brand images in `custom_components/web888/brand/`, and README install steps for the Home Assistant Marketplace.
+- **Tests** - First test suite, 77 tests (client connection handling, reconnect logic, state classes, options flow, Docker bridge reconnect), run in CI on pushes and pull requests to `master`.
+- Issue templates.
+
+### Known issue
+
+- WebSocket mode with an empty password does not send a login and is disconnected by the device. Use Auto or HTTP mode when no admin password is set.
+
 ## [1.2.2] - 2026-02-06
 
 ### Fixed

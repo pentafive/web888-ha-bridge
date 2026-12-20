@@ -3,7 +3,7 @@
 Quick test of the KiwiClient against a real Web-888
 
 Usage:
-    python3 test_client.py 10.1.1.197
+    python3 tools/test_client.py 192.168.1.100
 """
 
 import asyncio

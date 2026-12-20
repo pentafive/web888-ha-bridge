@@ -8,8 +8,8 @@ Entity IDs vary based on deployment method and device name:
 
 | Deployment | Example Entity ID |
 |------------|-------------------|
-| HACS | `sensor.web_888_10_1_1_28_users` |
-| Docker/MQTT | `sensor.web888_10_1_1_28_users` |
+| Home Assistant integration | `sensor.web_888_192_168_1_100_users` |
+| Docker/MQTT | `sensor.web888_192_168_1_100_users` |
 
 Update the entity IDs in examples below to match your setup.
 
@@ -192,7 +192,7 @@ entities:
 
 ## Tile Cards with Color Thresholds
 
-Requires [card-mod](https://github.com/thomasloven/lovelace-card-mod) from HACS:
+Requires [card-mod](https://github.com/thomasloven/lovelace-card-mod), installed from the Marketplace (HACS on Home Assistant older than 2026.11):
 
 ```yaml
 type: grid
@@ -370,17 +370,17 @@ cards:
   - type: entities
     title: FT8 Receiver
     entities:
-      - entity: binary_sensor.web_888_10_1_1_28_connected
-      - entity: sensor.web_888_10_1_1_28_users
-      - entity: sensor.web_888_10_1_1_28_ft8_total_decodes
-      - entity: sensor.web_888_10_1_1_28_total_session_hours
+      - entity: binary_sensor.web_888_192_168_1_100_connected
+      - entity: sensor.web_888_192_168_1_100_users
+      - entity: sensor.web_888_192_168_1_100_ft8_total_decodes
+      - entity: sensor.web_888_192_168_1_100_total_session_hours
   - type: entities
     title: WSPR Receiver
     entities:
-      - entity: binary_sensor.web_888_10_1_1_29_connected
-      - entity: sensor.web_888_10_1_1_29_users
-      - entity: sensor.web_888_10_1_1_29_wspr_total_decodes
-      - entity: sensor.web_888_10_1_1_29_total_session_hours
+      - entity: binary_sensor.web_888_192_168_1_101_connected
+      - entity: sensor.web_888_192_168_1_101_users
+      - entity: sensor.web_888_192_168_1_101_wspr_total_decodes
+      - entity: sensor.web_888_192_168_1_101_total_session_hours
 ```
 
 ---
@@ -496,16 +496,16 @@ action:
 
 Full dashboard YAML files are available in the repository:
 
-- [`examples/entities-card.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/main/examples/entities-card.yaml) - Comprehensive entities card
-- [`examples/glance-card.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/main/examples/glance-card.yaml) - Compact glance view
-- [`examples/history-graph.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/main/examples/history-graph.yaml) - Historical charts
-- [`examples/ft8-monitoring.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/main/examples/ft8-monitoring.yaml) - FT8/WSPR focused dashboard
+- [`examples/entities-card.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/master/examples/entities-card.yaml) - Comprehensive entities card
+- [`examples/glance-card.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/master/examples/glance-card.yaml) - Compact glance view
+- [`examples/history-graph.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/master/examples/history-graph.yaml) - Historical charts
+- [`examples/ft8-monitoring.yaml`](https://github.com/pentafive/web888-ha-bridge/blob/master/examples/ft8-monitoring.yaml) - FT8/WSPR focused dashboard
 
 ---
 
 ## Dashboard Generator
 
-Use the interactive dashboard generator at [`docs/dashboard-generator.html`](https://github.com/pentafive/web888-ha-bridge/blob/main/docs/dashboard-generator.html) to create custom dashboard YAML.
+Use the interactive dashboard generator at [`docs/dashboard-generator.html`](https://github.com/pentafive/web888-ha-bridge/blob/master/docs/dashboard-generator.html) to create custom dashboard YAML.
 
 ---
 

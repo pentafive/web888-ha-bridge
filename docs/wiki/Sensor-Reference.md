@@ -228,13 +228,13 @@ Detailed documentation for all sensors provided by Web-888 HA Bridge.
 **Entity:** `sensor.web_888_audio_underruns`
 **Unit:** events
 **Category:** Diagnostic
-**Description:** Audio buffer underrun events.
+**Description:** Audio buffer underrun events, summed over the channels active right now. The value can go down when a channel restarts.
 
 ### Sequence Errors (v1.2.1)
 **Entity:** `sensor.web_888_sequence_errors`
 **Unit:** errors
 **Category:** Diagnostic
-**Description:** Sequence error counter from device stats.
+**Description:** Sequence errors, summed over the channels active right now. The value can go down when a channel restarts. Versions before v1.2.3 showed total network bandwidth (kB/s) here by mistake.
 
 ### Realtime Errors (v1.2.1)
 **Entity:** `sensor.web_888_realtime_errors`
@@ -249,7 +249,7 @@ Detailed documentation for all sensors provided by Web-888 HA Bridge.
 ### Total Decodes
 **Entity:** `sensor.web_888_total_decodes`
 **Unit:** decodes
-**Description:** Sum of all decoded messages across all channels.
+**Description:** Sum of all decoded messages across the channels active right now. Each channel counts from zero when it restarts, so the total can go down.
 
 ### FT8 Total Decodes
 **Entity:** `sensor.web_888_ft8_total_decodes`
@@ -451,3 +451,6 @@ Enabled via "Enable Satellite Sensors" option. Creates 5 sensors per tracked sat
 | v1.1.0 | ~55 | 6 | 36 | 60 (optional) |
 | v1.2.0 | ~70 | 17 | 36 | 60 (optional) |
 | v1.2.1 | ~74 | 17 | 36 | 60 (optional) |
+| v1.2.3 | ~74 | 17 | 36 | 60 (optional) |
+
+v1.2.3 added no sensors. It changed Total Decodes, FT8 Total Decodes, WSPR Total Decodes, the per-channel Decoded sensors, Sequence Errors and Audio Underruns from ever-increasing counters to plain measurements, and corrected what Sequence Errors reports.

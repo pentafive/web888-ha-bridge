@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/pentafive/web888-ha-bridge/wiki/Troubleshooting
+    about: Common connection, authentication and sensor problems

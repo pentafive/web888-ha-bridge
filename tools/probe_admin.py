@@ -5,11 +5,11 @@ Web-888 Admin Endpoint Discovery
 Probes endpoints with and without authentication to discover what's available.
 
 Usage:
-    python3 probe_admin.py <host> [password]
+    python3 tools/probe_admin.py <host> [password]
 
 Example:
-    python3 probe_admin.py 10.1.1.197
-    python3 probe_admin.py 10.1.1.197 mysecretpassword
+    python3 tools/probe_admin.py 192.168.1.100
+    python3 tools/probe_admin.py 192.168.1.100 mysecretpassword
 """
 
 import asyncio

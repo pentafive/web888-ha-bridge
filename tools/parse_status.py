@@ -3,7 +3,7 @@
 Parse the /status endpoint from Web-888
 
 Usage:
-    python3 parse_status.py 10.1.1.197
+    python3 tools/parse_status.py 192.168.1.100
 """
 
 import asyncio

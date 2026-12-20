@@ -47,15 +47,16 @@ Works with **Web-888 SDR** receivers:
 
 ## Installation Options
 
-### Option 1: HACS Integration (Recommended)
+### Option 1: Home Assistant Integration (Recommended)
 
 Native Home Assistant integration with UI configuration:
 
-1. Open HACS → Custom repositories
-2. Add `https://github.com/pentafive/web888-ha-bridge` as Integration
-3. Install "Web-888 SDR Monitor"
-4. Restart Home Assistant
-5. Add integration via Settings → Devices & Services
+1. Open **Settings → Marketplace** (Home Assistant 2026.11 or newer; on older versions, open **HACS**)
+2. Search for "Web-888 SDR Monitor" and install it
+3. Restart Home Assistant if asked (HACS always needs a restart)
+4. Add the integration via Settings → Devices & Services
+
+Requires Home Assistant 2024.12 or newer.
 
 ### Option 2: Docker/MQTT Bridge
 
@@ -97,7 +98,7 @@ If you're using your Web-888 for digital mode reception:
 
 1. Note your Web-888's IP address (check your router or the device's web interface)
 2. (Optional) Get the admin password from the Web-888 control panel for WebSocket mode
-3. Choose HACS or Docker deployment
+3. Choose the Home Assistant integration or the Docker deployment
 4. Sensors appear automatically in Home Assistant
 
 ## Contributing

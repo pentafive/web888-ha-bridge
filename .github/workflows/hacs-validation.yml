@@ -2,16 +2,25 @@ name: HACS Validation
 
 on:
   push:
+    branches:
+      - master
   pull_request:
+    branches:
+      - master
   schedule:
-    - cron: "0 0 * * *"
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: HACS validation
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: HACS Validation
         uses: hacs/action@main
         with:
           category: integration
