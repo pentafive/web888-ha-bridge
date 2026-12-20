@@ -46,8 +46,12 @@ GEMINI.md
 tests
 pytest.ini
 
-# HACS component (separate deployment)
-custom_components
+# Home Assistant integration (separate deployment), except the client
+# it shares with the Docker bridge
+custom_components/*
+!custom_components/web888
+custom_components/web888/*
+!custom_components/web888/web888_client.py
 
 # Misc
 .DS_Store

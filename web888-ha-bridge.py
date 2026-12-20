@@ -30,7 +30,7 @@ import logging
 import os
 import signal
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Load .env file if present
 try:
@@ -453,7 +453,7 @@ class MQTTPublisher:
             "offline": str(status.offline).lower(),
             "name": status.name,
             "version": status.sw_version,
-            "last_update": datetime.now(timezone.utc).isoformat(),
+            "last_update": datetime.now(UTC).isoformat(),
         }
 
         # Add WebSocket-only data if available
@@ -578,6 +578,9 @@ class Web888Bridge:
                     self.mqtt_publisher.publish_status(self.device_id, self.client.status)
                     await asyncio.sleep(reconnect_delay)
 
+                    # Release the old socket and its tasks first. Without this
+                    # a reconnect leaves them running beside the new ones.
+                    await self.client.disconnect()
                     if await self.client.connect():
                         logger.info("Reconnected to Web-888")
                         reconnect_delay = 5  # Reset delay on success

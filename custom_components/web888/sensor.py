@@ -138,7 +138,8 @@ SENSOR_DESCRIPTIONS: tuple[Web888SensorEntityDescription, ...] = (
         name="Total Decodes",
         native_unit_of_measurement="decodes",
         icon="mdi:radio-tower",
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # v1.2.3: not a monotonic counter on the device (see CHANGELOG)
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn="total_decodes",
         websocket_only=True,
     ),
@@ -286,7 +287,8 @@ SENSOR_DESCRIPTIONS: tuple[Web888SensorEntityDescription, ...] = (
         translation_key="audio_underruns",
         name="Audio Underruns",
         native_unit_of_measurement="events",
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # v1.2.3: summed over active channels on the device, so it can go down
+        state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:speedometer-slow",
         value_fn="audio_underruns",
@@ -298,7 +300,8 @@ SENSOR_DESCRIPTIONS: tuple[Web888SensorEntityDescription, ...] = (
         translation_key="sequence_errors",
         name="Sequence Errors",
         native_unit_of_measurement="errors",
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # v1.2.3: not a monotonic counter on the device (see CHANGELOG)
+        state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:alert-circle-outline",
         value_fn="sequence_errors",
@@ -475,7 +478,8 @@ SENSOR_DESCRIPTIONS: tuple[Web888SensorEntityDescription, ...] = (
         name="FT8 Total Decodes",
         native_unit_of_measurement="decodes",
         icon="mdi:radio-tower",
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # v1.2.3: not a monotonic counter on the device (see CHANGELOG)
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn="ft8_total_decodes",
         websocket_only=True,
     ),
@@ -485,7 +489,8 @@ SENSOR_DESCRIPTIONS: tuple[Web888SensorEntityDescription, ...] = (
         name="WSPR Total Decodes",
         native_unit_of_measurement="decodes",
         icon="mdi:broadcast",
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # v1.2.3: not a monotonic counter on the device (see CHANGELOG)
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn="wspr_total_decodes",
         websocket_only=True,
     ),
@@ -908,7 +913,8 @@ class Web888ChannelDecodedSensor(Web888ChannelSensorBase):
         self._attr_unique_id = f"{coordinator.entry.entry_id}_channel_{channel_index}_decoded"
         self._attr_name = f"Channel {channel_index} Decoded"
         self._attr_native_unit_of_measurement = "decodes"
-        self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+        # v1.2.3: resets whenever the channel restarts, so not a counter
+        self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:counter"
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
 

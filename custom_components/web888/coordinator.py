@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -39,6 +40,7 @@ from .const import (
     RECONNECT_BACKOFF_BASE,
     RECONNECT_BACKOFF_FACTOR,
     RECONNECT_BACKOFF_MAX,
+    STABLE_CONNECTION_SECONDS,
 )
 from .web888_client import Web888Client, Web888Status
 
@@ -110,6 +112,10 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # v1.2.2: Reconnect backoff state
         self._consecutive_failures: int = 0
+        # v1.2.3: Set by async_shutdown so a refresh waiting in backoff stops
+        self._closing = False
+        # v1.2.3: When the current connection came up (time.time())
+        self._connected_at: float = 0.0
 
     @property
     def effective_mac(self) -> str:
@@ -170,8 +176,7 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             # v1.2.1: Sync coordinator state with client state
             # If client reports disconnected, reset coordinator state to trigger reconnect
             if self._connected and not self._client.status.connected:
-                self._consecutive_failures += 1
-                self._connected = False
+                await self._async_connection_lost()
                 if self._consecutive_failures == 1:
                     _LOGGER.warning(
                         "Client disconnected from %s:%s, will reconnect with backoff",
@@ -196,13 +201,26 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                         backoff, self._consecutive_failures, self.host, self.port,
                     )
                     await asyncio.sleep(backoff)
+                    if self._closing:
+                        # unloaded while waiting; do not reconnect a discarded coordinator
+                        raise UpdateFailed("Web-888 coordinator is shutting down")
 
                 _LOGGER.debug(
                     "Connecting to Web-888 at %s:%s (mode: %s)", self.host, self.port, self.mode
                 )
-                if not await asyncio.wait_for(self._client.connect(), timeout=CONNECTION_TIMEOUT):
+                try:
+                    connected = await asyncio.wait_for(
+                        self._client.connect(), timeout=CONNECTION_TIMEOUT
+                    )
+                except TimeoutError:
+                    self._consecutive_failures += 1
+                    await self._async_close_client()
+                    raise
+                if not connected:
+                    self._consecutive_failures += 1
                     raise UpdateFailed(f"Failed to connect to Web-888 at {self.host}:{self.port}")
                 self._connected = True
+                self._connected_at = time.time()
                 if self._consecutive_failures > 0:
                     _LOGGER.info(
                         "Reconnected to Web-888 at %s:%s after %d attempts",
@@ -210,7 +228,8 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 else:
                     _LOGGER.info("Connected to Web-888 at %s:%s", self.host, self.port)
-                self._consecutive_failures = 0
+                # The failure count is cleared once this connection has
+                # stayed up for STABLE_CONNECTION_SECONDS (see above).
 
             # For HTTP mode, fetch fresh status
             # v1.2.1: Use public method instead of private
@@ -556,17 +575,56 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             return data
 
-        except asyncio.TimeoutError as err:
-            self._connected = False
+        except TimeoutError as err:
+            await self._async_connection_lost()
             raise UpdateFailed(f"Timeout connecting to Web-888 at {self.host}:{self.port}") from err
+        except UpdateFailed:
+            # Already a clean message; no traceback needed in the log
+            await self._async_connection_lost()
+            raise
         except Exception as err:
-            self._connected = False
+            await self._async_connection_lost()
             _LOGGER.exception("Error fetching data from Web-888")
             raise UpdateFailed(f"Error communicating with Web-888: {err}") from err
 
+    async def _async_connection_lost(self) -> None:
+        """Account for a connection that was up and is now gone.
+
+        Does nothing when no connection was up: failed connection attempts
+        are counted where they happen.
+
+        v1.2.3: A reconnect that succeeds only briefly is still a failing
+        link. The count (and with it the backoff and the one-time WARNING)
+        starts over only when the connection that just dropped had been
+        stable. Its lifetime is measured to the last message received, not to
+        "now": with a long scan interval a drop is noticed minutes later.
+        """
+        if not self._connected:
+            return
+        lived = self._client.last_message_time - self._connected_at
+        if lived >= STABLE_CONNECTION_SECONDS:
+            self._consecutive_failures = 0
+        self._consecutive_failures += 1
+        self._connected = False
+        # Release the old socket and tasks before connecting again
+        await self._async_close_client()
+
+    async def _async_close_client(self) -> None:
+        """Close the client's socket and tasks, ignoring errors."""
+        try:
+            await asyncio.wait_for(self._client.disconnect(), timeout=CONNECTION_TIMEOUT)
+        except Exception as err:  # noqa: BLE001 - best effort cleanup
+            _LOGGER.debug("Error closing Web-888 client for %s: %s", self.host, err)
+
     async def async_shutdown(self) -> None:
-        """Disconnect from Web-888 on shutdown."""
+        """Stop refreshing, then disconnect from the Web-888.
+
+        Home Assistant may call this more than once on unload; both steps
+        are safe to repeat.
+        """
+        self._closing = True
+        await super().async_shutdown()
         if self._client:
-            await self._client.disconnect()
+            await self._async_close_client()
             self._connected = False
             _LOGGER.info("Disconnected from Web-888 at %s", self.host)

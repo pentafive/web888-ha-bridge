@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from typing import Any
@@ -13,7 +14,6 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     OptionsFlow,
-    OptionsFlowWithConfigEntry,
 )
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
@@ -78,7 +78,7 @@ async def test_connection(host: str, port: int, password: str = "") -> tuple[boo
                 text = await resp.text()
                 if "offline=" not in text.lower() or "users=" not in text.lower():
                     return False, "not_web888"
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return False, "timeout"
     except aiohttp.ClientError:
         return False, "cannot_connect"
@@ -91,11 +91,19 @@ async def test_connection(host: str, port: int, password: str = "") -> tuple[boo
             from .web888_client import Web888Client
 
             client = Web888Client(host, port, mode="websocket", password=password)
-            if not await asyncio.wait_for(client.connect(), timeout=CONNECTION_TIMEOUT):
-                await client.disconnect()
-                return False, "invalid_auth"
-            await client.disconnect()
-        except asyncio.TimeoutError:
+            try:
+                if not await asyncio.wait_for(
+                    client.connect(), timeout=CONNECTION_TIMEOUT
+                ):
+                    return False, "invalid_auth"
+            finally:
+                # v1.2.3: also on a timeout, or the test connection keeps the
+                # device's admin slot until the server expires it
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(
+                        client.disconnect(), timeout=CONNECTION_TIMEOUT
+                    )
+        except TimeoutError:
             return False, "timeout"
         except ImportError:
             # v1.2.1: If client module fails to import, we can't validate auth
@@ -176,20 +184,23 @@ class Web888ConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @classmethod
     @callback
-    def async_get_options_flow(cls, config_entry: ConfigEntry) -> OptionsFlow:
+    def async_get_options_flow(cls, config_entry: ConfigEntry) -> OptionsFlow:  # noqa: ARG003
         """Get the options flow for this handler."""
-        return Web888OptionsFlow(config_entry)
+        return Web888OptionsFlow()
 
 
-class Web888OptionsFlow(OptionsFlowWithConfigEntry):
-    """Handle options flow for Web-888 SDR Monitor."""
+class Web888OptionsFlow(OptionsFlow):
+    """Handle options flow for Web-888 SDR Monitor.
+
+    Home Assistant provides `self.config_entry`.
+    """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Manage the options."""
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        # Get current values (self.config_entry provided by base class)
+        # Get current values (self.config_entry is provided by Home Assistant)
         entry = self.config_entry
         current = {
             CONF_SCAN_INTERVAL: entry.options.get(

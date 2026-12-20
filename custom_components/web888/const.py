@@ -92,6 +92,9 @@ CONNECTION_TIMEOUT: Final = 10
 RECONNECT_BACKOFF_BASE: Final = 10      # Base delay (seconds)
 RECONNECT_BACKOFF_MAX: Final = 300      # Max delay (seconds)
 RECONNECT_BACKOFF_FACTOR: Final = 2     # Exponential multiplier
+# v1.2.3: A connection must stay up this long before the failure count
+# (and with it the backoff and the one-time WARNING) starts over.
+STABLE_CONNECTION_SECONDS: Final = 180
 
 # Attribution
 ATTRIBUTION: Final = "Data from Web-888 SDR"

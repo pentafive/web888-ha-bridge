@@ -18,6 +18,7 @@ Usage:
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -32,10 +33,39 @@ logger = logging.getLogger(__name__)
 
 # v1.2.1: Timeout constants (seconds)
 HTTP_TIMEOUT = 10
-WS_PING_INTERVAL = 20
-WS_PING_TIMEOUT = 10
 WS_CLOSE_TIMEOUT = 10
+WS_REJECT_CLOSE_TIMEOUT = 2
+CONNECT_HTTP_TIMEOUT = 4
+# v1.2.3: Callers give connect() 10 s in total. Every stage draws on one
+# budget, and the optional ones are skipped when it runs out.
+CONNECT_BUDGET = 8.0
+WS_OPEN_TIMEOUT = 5
+# A send that cannot complete means the link is gone
+WS_SEND_TIMEOUT = 5
+# v1.2.3: With library pings off, this is what notices a device that
+# vanished without closing the socket. The server echoes each keepalive, so
+# once echoes have been seen, this much silence means the link is dead.
+WS_SILENCE_LIMIT = 45
 CONFIG_DRAIN_TIMEOUT = 5.0
+# v1.2.3: The server closes an admin connection that has not sent
+# "SET keepalive" for 60 s (KEEPALIVE_SEC in the Web-888/KiwiSDR server).
+WS_KEEPALIVE_INTERVAL = 10
+# v1.2.3: How long to wait for the auth reply. When another admin connection
+# is open, the server sends its whole config first and the reply last.
+AUTH_RESPONSE_TIMEOUT = 2.0
+CONFIG_MESSAGE_TIMEOUT = 0.3
+
+# "MSG badp=<n>" codes (rx/rx_cmd.h in the server source)
+BADP_OK = 0
+BADP_ADMIN_CONN_ALREADY_OPEN = 7
+BADP_REASONS = {
+    1: "wrong password",
+    2: "device is still determining its local IP, try again shortly",
+    3: "admin access is not allowed from this IP address",
+    4: "no admin password is set on the device",
+    5: "multiple connections from this IP are not allowed",
+    6: "database update in progress, try again in a minute",
+}
 
 
 class ClientMode(Enum):
@@ -279,6 +309,9 @@ class Web888Status:
     connected: bool = False
     mode: str = "http"
     last_update: float = 0.0
+    # v1.2.3: True when another admin connection held the device's single
+    # "master" admin slot at connect time. Config and stats still arrive.
+    admin_secondary: bool = False
 
     # Basic info (available in both modes)
     name: str = ""
@@ -320,6 +353,14 @@ class Web888Status:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
 
 
+def _parse_badp(text: str) -> int | None:
+    """Return the code from a "MSG badp=<n>" message, or None if unreadable."""
+    try:
+        return int(text.split("badp=", 1)[1].split()[0].strip(", "))
+    except (IndexError, ValueError):
+        return None
+
+
 class Web888Client:
     """
     Async client for Web-888/KiwiSDR receivers.
@@ -350,6 +391,11 @@ class Web888Client:
         self._poll_task: asyncio.Task | None = None
         self._ws = None
         self._ws_task: asyncio.Task | None = None
+        # v1.2.3: wall-clock time of the last message of any kind from the
+        # device, keepalive echoes included. Tells how long a link really lived.
+        self.last_message_time: float = 0.0
+        # Whether this connection has echoed a keepalive yet (see WS_SILENCE_LIMIT)
+        self._echo_seen = False
         # v1.2.1: Reusable HTTP session for connection pooling
         self._http_session: aiohttp.ClientSession | None = None
 
@@ -397,17 +443,22 @@ class Web888Client:
             except asyncio.CancelledError:
                 pass
 
-        if self._ws:
-            await self._ws.close()
-            self._ws = None
-
-        # v1.2.1: Close HTTP session to prevent resource leaks
-        if self._http_session and not self._http_session.closed:
-            await self._http_session.close()
-            self._http_session = None
-
-        self.status.connected = False
-        logger.info(f"Disconnected from Web-888 at {self.host}")
+        try:
+            if self._ws:
+                # v1.2.3: bounded, so a peer that never completes the close
+                # cannot keep the HTTP session and the state below from
+                # being cleaned up
+                await self._close_ws_quietly()
+                self._ws = None
+        finally:
+            try:
+                # v1.2.1: Close HTTP session to prevent resource leaks
+                if self._http_session and not self._http_session.closed:
+                    await self._http_session.close()
+                    self._http_session = None
+            finally:
+                self.status.connected = False
+                logger.info(f"Disconnected from Web-888 at {self.host}")
 
     async def update(self) -> Web888Status:
         """Force an immediate status update."""
@@ -447,8 +498,13 @@ class Web888Client:
                 if resp.status == 200:
                     text = await resp.text()
                     self._parse_http_status(text)
-                    self.status.connected = True
+                    # v1.2.3: in WebSocket mode the socket decides whether we
+                    # are connected; /status only supplies extra fields.
+                    if self.mode == ClientMode.HTTP:
+                        self.status.connected = True
                     self.status.last_update = time.time()
+                    if self.mode == ClientMode.HTTP:
+                        self.last_message_time = self.status.last_update
 
                     if self.on_update:
                         try:
@@ -459,11 +515,13 @@ class Web888Client:
                     return True
                 else:
                     logger.warning(f"HTTP status failed: {resp.status}")
-                    self.status.connected = False
+                    if self.mode == ClientMode.HTTP:
+                        self.status.connected = False
                     return False
         except Exception as e:
             logger.error(f"HTTP fetch failed: {e}")
-            self.status.connected = False
+            if self.mode == ClientMode.HTTP:
+                self.status.connected = False
             return False
 
     # v1.2.1: Keep old name as alias for backward compatibility
@@ -540,13 +598,24 @@ class Web888Client:
             import websockets
 
             logger.info(f"Connecting to WebSocket: {self.ws_url}")
-            # v1.2.1: Enable keep-alive pings to detect dead connections
+            # v1.2.3: The Web-888 does not answer WebSocket ping frames, so the
+            # library's keepalive pings (on by default, and set explicitly in
+            # v1.2.1) closed every connection after about 30 s. Turn them off;
+            # the poll loop sends the protocol's own "SET keepalive" instead.
+            deadline = time.monotonic() + CONNECT_BUDGET
+
+            def remaining() -> float:
+                return max(0.0, deadline - time.monotonic())
+
             self._ws = await websockets.connect(
                 self.ws_url,
-                ping_interval=WS_PING_INTERVAL,
-                ping_timeout=WS_PING_TIMEOUT,
+                ping_interval=None,
+                open_timeout=WS_OPEN_TIMEOUT,
                 close_timeout=WS_CLOSE_TIMEOUT,
             )
+            self.status.admin_secondary = False
+            self._echo_seen = False
+            self.last_message_time = time.time()
 
             # Send auth (note: KiwiSDR protocol sends password in plaintext - unavoidable)
             if self.password:
@@ -557,23 +626,53 @@ class Web888Client:
             # v1.2.1: Add overall timeout to prevent slow connections from hanging
             auth_checked = False
             auth_required = bool(self.password)
-            drain_start = time.time()
-            for _ in range(20):
+            drain_deadline = min(deadline, time.monotonic() + CONFIG_DRAIN_TIMEOUT)
+            # v1.2.3: bounded by time, not by a message count: a secondary
+            # connection gets its auth reply after the whole config
+            while True:
                 # Check overall timeout
-                if time.time() - drain_start > CONFIG_DRAIN_TIMEOUT:
+                if time.monotonic() >= drain_deadline:
                     logger.warning("Config drain loop timeout - continuing with partial config")
                     break
                 try:
-                    msg = await asyncio.wait_for(self._ws.recv(), timeout=0.3)
+                    # v1.2.3: Keep waiting for the auth reply; a short stall or
+                    # a busy admin slot used to be reported as "not received".
+                    waiting_for_auth = auth_required and not auth_checked
+                    msg = await asyncio.wait_for(
+                        self._ws.recv(),
+                        timeout=min(
+                            AUTH_RESPONSE_TIMEOUT
+                            if waiting_for_auth
+                            else CONFIG_MESSAGE_TIMEOUT,
+                            max(0.05, drain_deadline - time.monotonic()),
+                        ),
+                    )
                     text = msg.decode("utf-8", errors="ignore") if isinstance(msg, bytes) else msg
 
                     # Only check the FIRST badp message (auth response)
                     if not auth_checked and "MSG badp=" in text:
-                        if "badp=0" in text:
+                        code = _parse_badp(text)
+                        if code == BADP_OK:
                             logger.debug("Authentication successful")
                             auth_checked = True
+                        elif code == BADP_ADMIN_CONN_ALREADY_OPEN:
+                            # Password accepted, but another admin connection
+                            # (usually the device's admin web page) is open.
+                            # The server still sends config and stats to us.
+                            logger.info(
+                                "Another admin connection to %s is open; "
+                                "continuing as a secondary connection",
+                                self.host,
+                            )
+                            auth_checked = True
+                            self.status.admin_secondary = True
                         else:
-                            logger.error("Authentication failed (bad password)")
+                            logger.error(
+                                "Authentication failed (badp=%s: %s)",
+                                code,
+                                BADP_REASONS.get(code, "unknown reason"),
+                            )
+                            await self._close_ws_quietly()
                             return False
 
                     # v1.2.0: Parse config messages for full device config
@@ -587,15 +686,15 @@ class Web888Client:
                         self._parse_config_cb(text)
 
                     # Stop draining after config is loaded
-                    if "cfg_loaded" in text:
+                    if "cfg_loaded" in text and not (auth_required and not auth_checked):
                         break
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     break
 
             # v1.2.1: Validate auth succeeded if password was provided
             if auth_required and not auth_checked:
                 logger.error("Authentication response not received - connection may be unauthorized")
-                await self._ws.close()
+                await self._close_ws_quietly()
                 return False
 
             # v1.2.1: Request config_cb for MAC address and device identity
@@ -603,19 +702,30 @@ class Web888Client:
             await self._ws.send("SET GET_CONFIG")
             try:
                 for _ in range(10):
-                    msg = await asyncio.wait_for(self._ws.recv(), timeout=0.3)
+                    if remaining() <= 1.0:  # optional data; keep time for the rest
+                        break
+                    msg = await asyncio.wait_for(
+                        self._ws.recv(), timeout=CONFIG_MESSAGE_TIMEOUT
+                    )
                     text = msg.decode("utf-8", errors="ignore") if isinstance(msg, bytes) else msg
                     if "MSG config_cb=" in text:
                         self._parse_config_cb(text)
                         break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.debug("config_cb not received (optional)")
 
             # v1.1.0 Hybrid mode: fetch HTTP /status for device metadata
             # (name, location, version, antenna, bands, sdr_hw, etc.)
             # WebSocket doesn't provide this info, only stats_cb/user_cb
             logger.debug("Fetching HTTP /status for device metadata (hybrid mode)")
-            await self._fetch_http_status()
+            # v1.2.3: bounded, because callers allow 10 s for the whole
+            # connect; the poll loop fetches it again anyway.
+            if remaining() > 0.5:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        self._fetch_http_status(),
+                        timeout=min(CONNECT_HTTP_TIMEOUT, remaining()),
+                    )
 
             # Start receive loop and poll loop
             self._running = True
@@ -631,22 +741,58 @@ class Web888Client:
             self.status.connected = False
             return False
 
+    async def _close_ws_quietly(self) -> None:
+        """Close the socket without letting a slow peer hold up the caller.
+
+        A rejected login must be reported as such. The config flow allows
+        10 s in total, which is also the library's close timeout.
+        """
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(self._ws.close(), timeout=WS_REJECT_CLOSE_TIMEOUT)
+
+    async def _send(self, message: str) -> None:
+        """Send one command, giving up if the socket cannot take it."""
+        await asyncio.wait_for(self._ws.send(message), timeout=WS_SEND_TIMEOUT)
+
     async def _ws_poll_loop(self):
-        """Periodically request status updates via WebSocket."""
+        """Periodically request status updates via WebSocket.
+
+        v1.2.3: Also sends "SET keepalive" at least every
+        WS_KEEPALIVE_INTERVAL seconds, whatever the poll interval is. Stats
+        requests do not count as keepalives on the server.
+        """
+        next_poll = 0.0
         while self._running and self._ws:
             try:
-                # Request stats and users via WebSocket
-                await self._ws.send("SET STATS_UPD ch=0")
-                await asyncio.sleep(0.5)
-                await self._ws.send("SET GET_USERS")
-                await asyncio.sleep(0.5)
-                await self._ws.send("SET gps_update")
+                # A device that vanished without closing the socket (power
+                # loss, cable pulled) raises nothing here for a long time.
+                if (
+                    self._echo_seen
+                    and time.time() - self.last_message_time > WS_SILENCE_LIMIT
+                ):
+                    raise ConnectionError(
+                        f"no message from the device for {WS_SILENCE_LIMIT} s"
+                    )
 
-                # v1.1.0 Hybrid mode: also fetch HTTP /status to refresh
-                # HTTP-only data (snr, fixes_min, fixes_hour, etc.)
-                await self._fetch_http_status()
+                await self._send("SET keepalive")
 
-                await asyncio.sleep(self.poll_interval)
+                if time.monotonic() >= next_poll:
+                    next_poll = time.monotonic() + self.poll_interval
+
+                    # Request stats and users via WebSocket
+                    await self._send("SET STATS_UPD ch=0")
+                    await asyncio.sleep(0.5)
+                    await self._send("SET GET_USERS")
+                    await asyncio.sleep(0.5)
+                    await self._send("SET gps_update")
+
+                    # v1.1.0 Hybrid mode: also fetch HTTP /status to refresh
+                    # HTTP-only data (snr, fixes_min, fixes_hour, etc.)
+                    await self._fetch_http_status()
+
+                await asyncio.sleep(
+                    min(WS_KEEPALIVE_INTERVAL, max(0.0, next_poll - time.monotonic()))
+                )
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -660,7 +806,14 @@ class Web888Client:
 
         try:
             async for message in self._ws:
+                self.last_message_time = time.time()
                 if isinstance(message, bytes):
+                    # v1.2.3: the server echoes every "SET keepalive". That
+                    # proves the link is alive but carries no data, so it must
+                    # not count as a status update or trigger a publish.
+                    if message.startswith(b"MSG keepalive"):
+                        self._echo_seen = True
+                        continue
                     self._parse_ws_message(message)
                     self.status.last_update = time.time()
 
@@ -670,6 +823,12 @@ class Web888Client:
                             self.on_update(self.status)
                         except Exception as cb_err:
                             logger.error(f"on_update callback error (connection unaffected): {cb_err}")
+
+            # v1.2.3: the iterator ends quietly when the server closes the
+            # socket cleanly; that is a disconnect too.
+            if self._running:
+                logger.debug("WebSocket closed by the device")
+                self.status.connected = False
 
         except asyncio.CancelledError:
             logger.debug("WebSocket receive loop cancelled")
@@ -772,7 +931,9 @@ class Web888Client:
             self.status.system.dropped = data.get("ad", 0)
             self.status.system.underruns = data.get("au", 0)
             # v1.2.1: Sequence and realtime errors (from stats "0 sequence, 0 realtime")
-            self.status.system.sequence_errors = data.get("as", 0)
+            # v1.2.3: "ae" is the sequence error count. "as" (read here until
+            # v1.2.2) is the total network bandwidth in kB/s.
+            self.status.system.sequence_errors = data.get("ae", 0)
             self.status.system.realtime_errors = data.get("ar", 0)
 
             # GPS from stats
