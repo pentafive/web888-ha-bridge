@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 HTTP_TIMEOUT = 10
 WS_CLOSE_TIMEOUT = 10
 WS_REJECT_CLOSE_TIMEOUT = 2
+WS_CANCEL_CLOSE_TIMEOUT = 0.5
 CONNECT_HTTP_TIMEOUT = 4
 # v1.2.3: Callers give connect() 10 s in total. Every stage draws on one
 # budget, and the optional ones are skipped when it runs out.
@@ -391,8 +392,10 @@ class Web888Client:
         self._poll_task: asyncio.Task | None = None
         self._ws = None
         self._ws_task: asyncio.Task | None = None
-        # v1.2.3: wall-clock time of the last message of any kind from the
-        # device, keepalive echoes included. Tells how long a link really lived.
+        # When the last message of any kind arrived from the device,
+        # keepalive echoes included. Tells how long a link really lived.
+        # v1.2.4: on the monotonic clock. It is used only for intervals, so
+        # a clock step (NTP) cannot stretch or shrink them.
         self.last_message_time: float = 0.0
         # Whether this connection has echoed a keepalive yet (see WS_SILENCE_LIMIT)
         self._echo_seen = False
@@ -504,7 +507,7 @@ class Web888Client:
                         self.status.connected = True
                     self.status.last_update = time.time()
                     if self.mode == ClientMode.HTTP:
-                        self.last_message_time = self.status.last_update
+                        self.last_message_time = time.monotonic()
 
                     if self.on_update:
                         try:
@@ -594,6 +597,7 @@ class Web888Client:
 
     async def _connect_websocket(self) -> bool:
         """Connect to admin WebSocket."""
+        socket_opened = False
         try:
             import websockets
 
@@ -613,9 +617,10 @@ class Web888Client:
                 open_timeout=WS_OPEN_TIMEOUT,
                 close_timeout=WS_CLOSE_TIMEOUT,
             )
+            socket_opened = True
             self.status.admin_secondary = False
             self._echo_seen = False
-            self.last_message_time = time.time()
+            self.last_message_time = time.monotonic()
 
             # Send auth (note: KiwiSDR protocol sends password in plaintext - unavoidable)
             if self.password:
@@ -718,6 +723,9 @@ class Web888Client:
             # (name, location, version, antenna, bands, sdr_hw, etc.)
             # WebSocket doesn't provide this info, only stats_cb/user_cb
             logger.debug("Fetching HTTP /status for device metadata (hybrid mode)")
+            # v1.2.4: the login has succeeded, so the client is connected
+            # before the status fetch runs its on_update callback.
+            self.status.connected = True
             # v1.2.3: bounded, because callers allow 10 s for the whole
             # connect; the poll loop fetches it again anyway.
             if remaining() > 0.5:
@@ -727,28 +735,60 @@ class Web888Client:
                         timeout=min(CONNECT_HTTP_TIMEOUT, remaining()),
                     )
 
+            if self._ws is None:
+                # v1.2.4: disconnect() ran while this connect was waiting
+                # (the entry was unloaded). Do not start loops on nothing.
+                logger.debug("Connection to %s was closed while it was being set up", self.host)
+                self.status.connected = False
+                return False
+
             # Start receive loop and poll loop
             self._running = True
             self._ws_task = asyncio.create_task(self._ws_receive_loop())
             self._poll_task = asyncio.create_task(self._ws_poll_loop())
 
-            self.status.connected = True
             logger.info(f"WebSocket connected to {self.host}")
             return True
 
-        except Exception as e:
-            logger.error(f"WebSocket connection failed: {e}")
+        except asyncio.CancelledError:
+            # v1.2.4: cancelled part-way (a caller's timeout, or an unload).
+            # Not connected, and the socket must not outlive this attempt.
+            # Kept short: the caller is already waiting on the cancellation.
             self.status.connected = False
+            await self._close_ws_quietly(WS_CANCEL_CLOSE_TIMEOUT)
+            raise
+        except Exception as e:
+            self.status.connected = False
+            if socket_opened and self._ws is None:
+                # disconnect() took the socket away while we were using it
+                logger.debug("Connection to %s was closed while it was being set up", self.host)
+                return False
+            logger.error(f"WebSocket connection failed: {e}")
+            # v1.2.4: do not leave the socket we opened behind
+            await self._close_ws_quietly()
             return False
 
-    async def _close_ws_quietly(self) -> None:
+    async def _close_ws_quietly(self, timeout: float | None = None) -> None:
         """Close the socket without letting a slow peer hold up the caller.
 
         A rejected login must be reported as such. The config flow allows
         10 s in total, which is also the library's close timeout.
         """
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(self._ws.close(), timeout=WS_REJECT_CLOSE_TIMEOUT)
+        ws, self._ws = self._ws, None
+        if ws is None:
+            return
+        if timeout is None:
+            timeout = WS_REJECT_CLOSE_TIMEOUT
+        try:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(), timeout=timeout)
+        finally:
+            # The socket is no longer ours to find again, so it must not be
+            # left open if the polite close timed out or was itself cancelled.
+            transport = getattr(ws, "transport", None)
+            if transport is not None and not transport.is_closing():
+                with contextlib.suppress(Exception):
+                    transport.abort()
 
     async def _send(self, message: str) -> None:
         """Send one command, giving up if the socket cannot take it."""
@@ -768,7 +808,7 @@ class Web888Client:
                 # loss, cable pulled) raises nothing here for a long time.
                 if (
                     self._echo_seen
-                    and time.time() - self.last_message_time > WS_SILENCE_LIMIT
+                    and time.monotonic() - self.last_message_time > WS_SILENCE_LIMIT
                 ):
                     raise ConnectionError(
                         f"no message from the device for {WS_SILENCE_LIMIT} s"
@@ -806,7 +846,7 @@ class Web888Client:
 
         try:
             async for message in self._ws:
-                self.last_message_time = time.time()
+                self.last_message_time = time.monotonic()
                 if isinstance(message, bytes):
                     # v1.2.3: the server echoes every "SET keepalive". That
                     # proves the link is alive but carries no data, so it must
@@ -1209,7 +1249,7 @@ class Web888Client:
         Response to SET GET_CONFIG command.
 
         Format: {"r":12,"g":32,"s":24120097,"pu":"1.2.3.4","pe":8073,
-                 "pv":"10.1.1.28","pi":8073,"n":24,"m":"6a:8c:58:18:61:f0",
+                 "pv":"192.0.2.10","pi":8073,"n":24,"m":"02:00:00:00:00:01",
                  "v1":2024,"v2":1130,"d1":3,"d2":20,"dna":"..."}
         """
         try:

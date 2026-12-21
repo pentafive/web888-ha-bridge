@@ -181,6 +181,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 | Version | Type | Description |
 |---------|------|-------------|
+| 1.2.4 | Both | Connection clean-up fixes: no brief "disconnected" at connect (Docker), failed attempts close their socket, clock changes no longer affect reconnects |
 | 1.2.3 | Both | Stable WebSocket connection (keepalive), secondary admin connections, corrected sensor state classes, Marketplace metadata |
 | 1.2.2 | Integration | WebSocket log noise reduction, exponential reconnect backoff |
 | 1.2.1 | Integration | Entity category fix, connection stability improvements |

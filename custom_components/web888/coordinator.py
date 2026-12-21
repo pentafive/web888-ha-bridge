@@ -114,7 +114,7 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._consecutive_failures: int = 0
         # v1.2.3: Set by async_shutdown so a refresh waiting in backoff stops
         self._closing = False
-        # v1.2.3: When the current connection came up (time.time())
+        # When the current connection came up (time.monotonic())
         self._connected_at: float = 0.0
 
     @property
@@ -218,9 +218,15 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     raise
                 if not connected:
                     self._consecutive_failures += 1
+                    # v1.2.4: release whatever the failed attempt opened
+                    await self._async_close_client()
                     raise UpdateFailed(f"Failed to connect to Web-888 at {self.host}:{self.port}")
+                if self._closing:
+                    # v1.2.4: unloaded while connecting; do not keep the link
+                    await self._async_close_client()
+                    raise UpdateFailed("Web-888 coordinator is shutting down")
                 self._connected = True
-                self._connected_at = time.time()
+                self._connected_at = time.monotonic()
                 if self._consecutive_failures > 0:
                     _LOGGER.info(
                         "Reconnected to Web-888 at %s:%s after %d attempts",

@@ -78,7 +78,7 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> int:
 
 
 class Clock:
-    """A wall clock the tests move by hand."""
+    """The monotonic clock, moved by hand."""
 
     def __init__(self) -> None:
         self.now = 1_000_000.0
@@ -90,7 +90,7 @@ class Clock:
 @pytest.fixture
 def clock() -> Clock:
     c = Clock()
-    with patch("custom_components.web888.coordinator.time.time", c.time):
+    with patch("custom_components.web888.coordinator.time.monotonic", c.time):
         yield c
 
 
@@ -322,3 +322,47 @@ async def test_no_reconnect_after_shutdown_during_backoff(
 
     assert coordinator._client.connect.await_count == connects_before
     assert coordinator._connected is False
+
+
+# ---------- v1.2.4 ----------
+
+
+async def test_failed_connect_releases_the_client(
+    coordinator: Web888Coordinator, sleeps: list[float]
+) -> None:
+    coordinator._client.connect = AsyncMock(return_value=False)
+    with pytest.raises(UpdateFailed, match="Failed to connect"):
+        await coordinator._async_update_data()
+    coordinator._client.disconnect.assert_awaited_once()
+    assert coordinator._connected is False
+    assert coordinator._consecutive_failures == 1
+
+
+async def test_unload_during_connect_does_not_keep_the_link(
+    coordinator: Web888Coordinator, sleeps: list[float]
+) -> None:
+    async def connect_while_unloading() -> bool:
+        coordinator._closing = True  # async_shutdown ran while the connect was in flight
+        coordinator._client.status.connected = True
+        return True
+
+    coordinator._client.connect = AsyncMock(side_effect=connect_while_unloading)
+    with pytest.raises(UpdateFailed, match="shutting down"):
+        await coordinator._async_update_data()
+    coordinator._client.disconnect.assert_awaited_once()
+    assert coordinator._connected is False
+
+
+async def test_link_lifetime_ignores_a_wall_clock_step(
+    coordinator: Web888Coordinator, sleeps: list[float], clock: Clock
+) -> None:
+    """A five-minute clock step must not turn a 20 s link into a stable one."""
+    await coordinator._async_update_data()
+    await _drop_after(coordinator, clock, lived=20)
+    assert coordinator._consecutive_failures == 1
+    # The wall clock reads five minutes behind at connect and is corrected
+    # afterwards. Measured on the wall clock the link would have "lived" 320 s.
+    with patch("custom_components.web888.coordinator.time.time", return_value=clock.now - 300):
+        await coordinator._async_update_data()
+    await _drop_after(coordinator, clock, lived=20)
+    assert coordinator._consecutive_failures == 2

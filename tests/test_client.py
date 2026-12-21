@@ -572,3 +572,236 @@ def test_keepalive_interval_is_well_under_server_limit() -> None:
 )
 def test_parse_badp(text: str, expected: int | None) -> None:
     assert web888_client._parse_badp(text) == expected
+
+
+# ---------- v1.2.4 ----------
+
+
+async def test_first_status_callback_already_says_connected(client: Web888Client) -> None:
+    """The Docker bridge publishes whatever on_update is given."""
+    seen: list[bool] = []
+
+    async def fetch_and_notify() -> bool:
+        # what fetch_http_status does on a 200 reply in WebSocket mode
+        seen.append(client.status.connected)
+        return True
+
+    client._fetch_http_status = fetch_and_notify
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+    ok, _ = await _connect(client, ws)
+    try:
+        assert ok is True
+        assert seen == [True]
+    finally:
+        client._fetch_http_status = AsyncMock(return_value=True)
+        await client.disconnect()
+
+
+async def test_failed_connect_closes_the_socket_it_opened(client: Web888Client) -> None:
+    """An error after the socket is open must not leave it behind."""
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+
+    async def broken_fetch() -> bool:
+        raise RuntimeError("unexpected")
+
+    client._fetch_http_status = broken_fetch
+    ok, _ = await _connect(client, ws)
+    assert ok is False
+    assert ws.closed is True
+    assert client._ws is None
+    assert client.status.connected is False
+
+
+@pytest.mark.parametrize("code", [1, 5])
+async def test_rejected_login_leaves_no_socket_reference(client: Web888Client, code: int) -> None:
+    ws = FakeWebSocket(_script(f"MSG badp={code}".encode(), *CONFIG_MESSAGES))
+    ok, _ = await _connect(client, ws)
+    assert ok is False
+    assert client._ws is None
+
+
+async def test_liveness_ignores_a_wall_clock_step(client: Web888Client) -> None:
+    """A clock step (NTP) must not make a quiet link look alive, or a live one dead."""
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+    with patch.object(web888_client.time, "time", return_value=4_000_000_000.0):
+        ok, _ = await _connect(client, ws)
+        try:
+            assert ok is True
+            assert client.last_message_time < 1_000_000_000.0  # monotonic, not wall clock
+            assert abs(web888_client.time.monotonic() - client.last_message_time) < 5
+        finally:
+            await client.disconnect()
+
+
+async def test_cancelled_connect_is_not_left_marked_connected(client: Web888Client) -> None:
+    """A caller's timeout cancels the connect while the status fetch is running."""
+
+    async def slow_fetch() -> bool:
+        await asyncio.sleep(3600)
+        return True
+
+    client._fetch_http_status = slow_fetch
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+
+    async def fake_connect(_url: str, **_kwargs):
+        return ws
+
+    with patch("websockets.connect", fake_connect), patch.object(web888_client, "CONNECT_HTTP_TIMEOUT", 60):
+        task = asyncio.create_task(client._connect_websocket())
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if client.status.connected:
+                break
+        assert client.status.connected is True  # login done, status fetch in flight
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert client.status.connected is False
+    assert ws.closed is True
+    assert client._ws is None
+    assert client._ws_task is None and client._poll_task is None
+
+
+async def test_disconnect_during_the_status_fetch_starts_no_loops(
+    client: Web888Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The entry is unloaded while a connect is in flight."""
+
+    async def fetch_while_unloading() -> bool:
+        await client.disconnect()
+        return False
+
+    client._fetch_http_status = fetch_while_unloading
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+    ok, _ = await _connect(client, ws)
+    assert ok is False
+    assert client.status.connected is False
+    assert client._running is False
+    assert client._ws_task is None and client._poll_task is None
+    assert "ERROR" not in caplog.text
+
+
+async def test_closing_twice_closes_the_socket_once(client: Web888Client) -> None:
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+    closes = 0
+    real_close = ws.close
+
+    async def counting_close() -> None:
+        nonlocal closes
+        closes += 1
+        await asyncio.sleep(0)
+        await real_close()
+
+    ws.close = counting_close
+    client._ws = ws
+    await asyncio.gather(client._close_ws_quietly(), client._close_ws_quietly())
+    assert closes == 1
+    assert client._ws is None
+
+
+async def test_http_mode_liveness_is_on_the_monotonic_clock() -> None:
+    """The coordinator subtracts a monotonic connect time from this value."""
+    http_client = Web888Client("192.0.2.10", 8073, mode="http")
+    response = AsyncMock()
+    response.status = 200
+    response.text = AsyncMock(return_value="status=active\nname=Test\n")
+    context = AsyncMock()
+    context.__aenter__.return_value = response
+    session = AsyncMock()
+    session.get = lambda _url: context
+    http_client._get_http_session = AsyncMock(return_value=session)
+    with patch.object(web888_client.time, "time", return_value=4_000_000_000.0):
+        await http_client.fetch_http_status()
+    assert http_client.status.last_update == 4_000_000_000.0  # shown to the user: wall clock
+    assert http_client.last_message_time < 1_000_000_000.0  # used for intervals: monotonic
+    assert abs(web888_client.time.monotonic() - http_client.last_message_time) < 5
+
+
+async def test_received_messages_keep_liveness_on_the_monotonic_clock(client: Web888Client) -> None:
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES, b"MSG keepalive"))
+    with patch.object(web888_client.time, "time", return_value=4_000_000_000.0):
+        ok, _ = await _connect(client, ws)
+        try:
+            assert ok is True
+            await asyncio.sleep(0.05)  # let the receive loop take the echo
+            assert client.last_message_time < 1_000_000_000.0
+        finally:
+            await client.disconnect()
+
+
+async def test_failure_before_the_socket_opens_is_still_logged_as_an_error(
+    client: Web888Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A refused or unreachable receiver is a failure, not a quiet shutdown."""
+
+    async def refused(_url: str, **_kwargs):
+        raise ConnectionRefusedError("refused")
+
+    with patch("websockets.connect", refused):
+        ok = await client._connect_websocket()
+    assert ok is False
+    assert "WebSocket connection failed" in caplog.text
+    assert "ERROR" in caplog.text
+
+
+async def test_connect_cancelled_before_login_closes_the_socket(client: Web888Client) -> None:
+    """Cancelled while still waiting for the login reply: nothing was marked connected yet."""
+    ws = FakeWebSocket(_script(b"MSG badp=0", delay=3600))
+
+    async def fake_connect(_url: str, **_kwargs):
+        return ws
+
+    with patch("websockets.connect", fake_connect):
+        task = asyncio.create_task(client._connect_websocket())
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if client._ws is ws:
+                break
+        assert client.status.connected is False
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert ws.closed is True
+    assert client._ws is None
+
+
+class _Transport:
+    def __init__(self) -> None:
+        self.aborted = False
+
+    def is_closing(self) -> bool:
+        return self.aborted
+
+    def abort(self) -> None:
+        self.aborted = True
+
+
+async def test_socket_is_torn_down_when_the_polite_close_hangs(client: Web888Client) -> None:
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+    ws.transport = _Transport()
+
+    async def hanging_close() -> None:
+        await asyncio.sleep(3600)
+
+    ws.close = hanging_close
+    client._ws = ws
+    await asyncio.wait_for(client._close_ws_quietly(0.05), timeout=3)
+    assert ws.transport.aborted is True
+    assert client._ws is None
+
+
+async def test_socket_is_torn_down_when_the_close_is_itself_cancelled(client: Web888Client) -> None:
+    ws = FakeWebSocket(_script(b"MSG badp=0", *CONFIG_MESSAGES))
+    ws.transport = _Transport()
+
+    async def hanging_close() -> None:
+        await asyncio.sleep(3600)
+
+    ws.close = hanging_close
+    client._ws = ws
+    task = asyncio.create_task(client._close_ws_quietly(60))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.transport.aborted is True

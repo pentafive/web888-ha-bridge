@@ -10,7 +10,7 @@ assignees: ''
 A clear description of what the bug is.
 
 ## Environment
-- **web888-ha-bridge version**: (e.g., 1.2.3)
+- **web888-ha-bridge version**: (e.g., 1.2.4)
 - **Deployment method**: Home Assistant integration (Marketplace/HACS) / Docker bridge
 - **Home Assistant version**:
 - **Web-888 firmware version**:

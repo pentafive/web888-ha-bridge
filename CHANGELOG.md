@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.4] - 2026-12-20
+
+Five small fixes found in further review of v1.2.3. None changes a sensor.
+
+### Fixed
+
+- **Docker bridge reported "disconnected" for a moment at every connect** - The first status update after a successful login was published before the client marked itself connected, so `connected: false` went to MQTT just ahead of `true`. The Home Assistant integration was not affected.
+
+- **A failed connection attempt could leave its socket open** - If connecting failed after the socket was opened, the socket stayed open until the next attempt replaced it. It is now closed at once, and the integration releases the client after any failed attempt.
+
+- **A clock change could upset the reconnect logic** - How long a link stayed up, and how long it has been silent, were measured on the wall clock. A clock step (for example NTP correcting a board without a real-time clock) could make a short-lived link look stable, or a live one look dead. Both now use a clock that only counts forward.
+
+- **Unloading during a connection attempt could keep the new connection** - If the integration was unloaded or reloaded while a connect was in flight, the connection that then succeeded was kept by a coordinator that had already shut down. It is now closed.
+
+- **A connection attempt cut short could be left half-open** - If a connect was cancelled part-way (a timeout in the caller, or an unload), the client could stay marked as connected with its socket open and nothing reading it. It now closes the socket and reports disconnected.
+
+---
+
 ## [1.2.3] - 2026-12-19
 
 ### Fixed
