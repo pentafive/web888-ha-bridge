@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-31
+
+### Security
+
+- **Debug logging wrote the admin password to the log** - With debug logging turned on, the log showed the admin password sent to the Web-888, and could show parts of the device's own settings, including passwords. This affects the integration when it is enabled from its page in Home Assistant, and the Docker bridge with `LOG_LEVEL=DEBUG`. If you shared such a log, change the admin password.
+
+### Added
+
+- **Reconfigure** - Change the address, port, admin password or MAC address without removing the integration. Your sensors and their history are kept. Leave the password empty to keep the current one.
+
+### Changed
+
+- **The admin password is hidden** - The setup dialog shows dots instead of the text you type.
+- After an error, the setup dialog keeps what you typed.
+- The connection test in the setup dialog uses Home Assistant's shared web session.
+
+### Fixed
+
+- **The options could not be saved** - Saving them failed unless you had also changed Enable Per-Satellite Sensors.
+
+### Removed
+
+- **PSKReporter Callsign option** - It never did anything.
+
+---
+
 ## [1.2.4] - 2026-12-20
 
 Five small fixes found in further review of v1.2.3. None changes a sensor.

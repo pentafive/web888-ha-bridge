@@ -15,8 +15,15 @@ from homeassistant.config_entries import (
     ConfigFlow,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import (
     CONF_ENABLE_CHANNELS,
@@ -26,7 +33,6 @@ from .const import (
     CONF_MODE,
     CONF_PASSWORD,
     CONF_PORT,
-    CONF_PSKR_CALLSIGN,
     CONF_SCAN_INTERVAL,
     CONF_THERMAL_THRESHOLD,
     CONNECTION_TIMEOUT,
@@ -34,7 +40,6 @@ from .const import (
     DEFAULT_ENABLE_SATELLITES,
     DEFAULT_MODE,
     DEFAULT_PORT,
-    DEFAULT_PSKR_CALLSIGN,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_THERMAL_THRESHOLD,
     DOMAIN,
@@ -50,6 +55,45 @@ _LOGGER = logging.getLogger(__name__)
 # MAC address validation pattern
 MAC_REGEX = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$")
 
+PASSWORD_FIELD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+# The password and MAC address have no default: Home Assistant would put a
+# default back when the field is emptied.
+CONNECTION_FIELDS = {
+    vol.Required(CONF_HOST): str,
+    vol.Optional(CONF_PORT, default=DEFAULT_PORT): vol.Coerce(int),
+    vol.Optional(CONF_PASSWORD): PASSWORD_FIELD,
+    vol.Optional(CONF_MAC): str,
+}
+
+USER_SCHEMA = vol.Schema(
+    {
+        **CONNECTION_FIELDS,
+        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+        ),
+        vol.Optional(CONF_ENABLE_CHANNELS, default=DEFAULT_ENABLE_CHANNELS): bool,
+    }
+)
+
+RECONFIGURE_SCHEMA = vol.Schema(CONNECTION_FIELDS)
+
+
+def entry_unique_id(host: str, port: int) -> str:
+    """Return the unique ID of the entry for this address."""
+    return f"web888_{host.replace('.', '_')}_{port}"
+
+
+def entry_title(host: str) -> str:
+    """Return the name a new entry gets."""
+    return f"Web-888 ({host})"
+
+
+def format_mac(mac: str) -> str:
+    """Return the MAC address the way it is stored."""
+    return mac.strip().upper().replace("-", ":")
+
 
 def validate_mac(mac: str) -> str | None:
     """Validate MAC address format. Empty is valid."""
@@ -59,7 +103,9 @@ def validate_mac(mac: str) -> str | None:
     return None
 
 
-async def test_connection(host: str, port: int, password: str = "") -> tuple[bool, str]:
+async def test_connection(
+    hass: HomeAssistant, host: str, port: int, password: str = ""
+) -> tuple[bool, str]:
     """Test connection to Web-888 SDR.
 
     Returns (success, error_key) tuple.
@@ -67,17 +113,16 @@ async def test_connection(host: str, port: int, password: str = "") -> tuple[boo
     # First test HTTP connection (always available)
     url = f"http://{host}:{port}/status"
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                url, timeout=aiohttp.ClientTimeout(total=CONNECTION_TIMEOUT)
-            ) as resp:
-                if resp.status != 200:
-                    return False, "cannot_connect"
-                # Parse status to verify it's a Web-888
-                # v1.2.1: Use OR - require BOTH fields present (stricter validation)
-                text = await resp.text()
-                if "offline=" not in text.lower() or "users=" not in text.lower():
-                    return False, "not_web888"
+        async with async_get_clientsession(hass).get(
+            url, timeout=aiohttp.ClientTimeout(total=CONNECTION_TIMEOUT)
+        ) as resp:
+            if resp.status != 200:
+                return False, "cannot_connect"
+            # Parse status to verify it's a Web-888
+            # v1.2.1: Use OR - require BOTH fields present (stricter validation)
+            text = await resp.text()
+            if "offline=" not in text.lower() or "users=" not in text.lower():
+                return False, "not_web888"
     except TimeoutError:
         return False, "timeout"
     except aiohttp.ClientError:
@@ -115,6 +160,24 @@ async def test_connection(host: str, port: int, password: str = "") -> tuple[boo
     return True, ""
 
 
+@callback
+def forget_mac(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the MAC address from the device; setting up adds the current one."""
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        changes: dict[str, Any] = {
+            "new_identifiers": {
+                item
+                for item in device.identifiers
+                if not (item[0] == DOMAIN and MAC_REGEX.match(item[1]))
+            }
+        }
+        if device.config_entries == {entry.entry_id}:
+            # On a shared device, the address may belong to the other integration
+            changes["new_connections"] = set()
+        registry.async_update_device(device.id, **changes)
+
+
 class Web888ConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Web-888 SDR Monitor."""
 
@@ -135,25 +198,22 @@ class Web888ConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 # Test connection
-                success, error = await test_connection(host, port, password)
+                success, error = await test_connection(
+                    self.hass, host, port, password
+                )
                 if not success:
                     errors["base"] = error
                 else:
-                    # Create unique ID from host
-                    unique_id = f"web888_{host.replace('.', '_')}_{port}"
-                    await self.async_set_unique_id(unique_id)
+                    await self.async_set_unique_id(entry_unique_id(host, port))
                     self._abort_if_unique_id_configured()
 
-                    # Format MAC for storage
-                    mac_formatted = mac.upper().replace("-", ":") if mac else ""
-
                     return self.async_create_entry(
-                        title=f"Web-888 ({host})",
+                        title=entry_title(host),
                         data={
                             CONF_HOST: host,
                             CONF_PORT: port,
                             CONF_PASSWORD: password,
-                            CONF_MAC: mac_formatted,
+                            CONF_MAC: format_mac(mac),
                             CONF_MODE: DEFAULT_MODE,
                             CONF_SCAN_INTERVAL: user_input.get(
                                 CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
@@ -164,21 +224,78 @@ class Web888ConfigFlow(ConfigFlow, domain=DOMAIN):
                         },
                     )
 
+        # After an error the form keeps what was typed, the password included:
+        # sent again without it, the form would set up HTTP mode unnoticed.
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_HOST): str,
-                    vol.Optional(CONF_PORT, default=DEFAULT_PORT): vol.Coerce(int),
-                    vol.Optional(CONF_PASSWORD, default=""): str,
-                    vol.Optional(CONF_MAC, default=""): str,
-                    vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
-                    ),
-                    vol.Optional(CONF_ENABLE_CHANNELS, default=DEFAULT_ENABLE_CHANNELS): bool,
-                }
-            ),
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Change the address or the password of a receiver that is set up."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        shown = {
+            CONF_HOST: entry.data[CONF_HOST],
+            CONF_PORT: entry.data.get(CONF_PORT, DEFAULT_PORT),
+            CONF_MAC: entry.data.get(CONF_MAC, ""),
+        }
+
+        if user_input is not None:
+            shown = {k: v for k, v in user_input.items() if k != CONF_PASSWORD}
+            host = user_input[CONF_HOST].strip()
+            port = user_input[CONF_PORT]
+            mac = user_input.get(CONF_MAC, "").strip()
+            # A password that is left empty stays as it is
+            password = user_input.get(CONF_PASSWORD) or entry.data.get(CONF_PASSWORD, "")
+            unique_id = entry_unique_id(host, port)
+            other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, unique_id
+            )
+            if other and other.entry_id != entry.entry_id:
+                return self.async_abort(reason="already_configured")
+
+            if error := validate_mac(mac):
+                errors["base"] = error
+            else:
+                # HTTP mode does not use a stored password, so it may be outdated
+                mode = entry.options.get(CONF_MODE, entry.data.get(CONF_MODE))
+                tried = user_input.get(CONF_PASSWORD, "") if mode == MODE_HTTP else password
+                success, error = await test_connection(
+                    self.hass, host, port, tried
+                )
+                if not success:
+                    errors["base"] = error
+                else:
+                    if format_mac(mac) != entry.data.get(CONF_MAC, ""):
+                        forget_mac(self.hass, entry)
+                    # Reload exactly once. The update listener does it when the
+                    # entry changed; its reload can remove the listener before
+                    # the update call returns, so look for it first.
+                    had_listener = bool(entry.update_listeners)
+                    renamed = entry.title != entry_title(entry.data[CONF_HOST])
+                    changed = self.hass.config_entries.async_update_entry(
+                        entry,
+                        unique_id=unique_id,
+                        title=entry.title if renamed else entry_title(host),
+                        data={
+                            **entry.data,
+                            CONF_HOST: host,
+                            CONF_PORT: port,
+                            CONF_PASSWORD: password,
+                            CONF_MAC: format_mac(mac),
+                        },
+                    )
+                    if not (changed and had_listener):
+                        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                    return self.async_abort(reason="reconfigure_successful")
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(RECONFIGURE_SCHEMA, shown),
             errors=errors,
         )
 
@@ -224,10 +341,6 @@ class Web888OptionsFlow(OptionsFlow):
                 CONF_THERMAL_THRESHOLD,
                 entry.data.get(CONF_THERMAL_THRESHOLD, DEFAULT_THERMAL_THRESHOLD),
             ),
-            CONF_PSKR_CALLSIGN: entry.options.get(
-                CONF_PSKR_CALLSIGN,
-                entry.data.get(CONF_PSKR_CALLSIGN, DEFAULT_PSKR_CALLSIGN),
-            ),
         }
 
         return self.async_show_form(
@@ -259,9 +372,6 @@ class Web888OptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_ENABLE_SATELLITES,
                         default=current[CONF_ENABLE_SATELLITES],
-                        description={
-                            "suggested_value": "Enable per-satellite sensors for security monitoring"
-                        },
                     ): bool,
                     vol.Optional(
                         CONF_THERMAL_THRESHOLD,
@@ -270,11 +380,6 @@ class Web888OptionsFlow(OptionsFlow):
                         vol.Coerce(int),
                         vol.Range(min=50, max=100),
                     ),
-                    vol.Optional(
-                        CONF_PSKR_CALLSIGN,
-                        default=current[CONF_PSKR_CALLSIGN],
-                        description={"suggested_value": "Callsign for PSKReporter correlation"},
-                    ): str,
                 }
             ),
         )

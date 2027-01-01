@@ -20,7 +20,6 @@ from .const import (
     CONF_MODE,
     CONF_PASSWORD,
     CONF_PORT,
-    CONF_PSKR_CALLSIGN,
     CONF_SCAN_INTERVAL,
     CONF_THERMAL_THRESHOLD,
     CONNECTION_TIMEOUT,
@@ -28,7 +27,6 @@ from .const import (
     DEFAULT_ENABLE_SATELLITES,
     DEFAULT_MODE,
     DEFAULT_PORT,
-    DEFAULT_PSKR_CALLSIGN,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_THERMAL_THRESHOLD,
     DOMAIN,
@@ -70,10 +68,6 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.thermal_threshold = entry.options.get(
             CONF_THERMAL_THRESHOLD,
             entry.data.get(CONF_THERMAL_THRESHOLD, DEFAULT_THERMAL_THRESHOLD),
-        )
-        self.pskr_callsign = entry.options.get(
-            CONF_PSKR_CALLSIGN,
-            entry.data.get(CONF_PSKR_CALLSIGN, DEFAULT_PSKR_CALLSIGN),
         )
 
         # Determine connection mode
@@ -363,8 +357,6 @@ class Web888Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if self.mode != MODE_HTTP
                 else None,
                 "thermal_threshold": self.thermal_threshold,
-                # v1.1.0: PSKReporter correlation config
-                "pskr_callsign": self.pskr_callsign,
                 # v1.1.0: Reporter config from WebSocket cfg (auto-discovered)
                 # Effective callsign/grid (FT8 if set, else WSPR)
                 "reporter_callsign": status.reporter.callsign if self.mode != MODE_HTTP else None,

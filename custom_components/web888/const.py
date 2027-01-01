@@ -16,7 +16,6 @@ CONF_ENABLE_CHANNELS: Final = "enable_channels"
 # v1.1.0: New configuration keys
 CONF_ENABLE_SATELLITES: Final = "enable_satellites"
 CONF_THERMAL_THRESHOLD: Final = "thermal_threshold"
-CONF_PSKR_CALLSIGN: Final = "pskr_callsign"
 
 # Connection modes
 MODE_HTTP: Final = "http"
@@ -34,7 +33,6 @@ DEFAULT_ENABLE_CHANNELS: Final = True
 # v1.1.0: New defaults
 DEFAULT_ENABLE_SATELLITES: Final = False
 DEFAULT_THERMAL_THRESHOLD: Final = 70  # Celsius
-DEFAULT_PSKR_CALLSIGN: Final = ""
 
 # Satellite sensor limits
 MAX_SATELLITES: Final = 12  # GPS receiver tracks up to 12 satellites

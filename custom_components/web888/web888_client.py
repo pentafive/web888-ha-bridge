@@ -31,6 +31,12 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
+# With debug logging on, websockets writes every message to the log, among them
+# our login with the admin password and the device's own passwords. This logger
+# is not registered, so no log setting can lower its level.
+ws_logger = logging.Logger(f"{__name__}.websocket", logging.INFO)
+ws_logger.parent = logger
+
 # v1.2.1: Timeout constants (seconds)
 HTTP_TIMEOUT = 10
 WS_CLOSE_TIMEOUT = 10
@@ -613,6 +619,7 @@ class Web888Client:
 
             self._ws = await websockets.connect(
                 self.ws_url,
+                logger=ws_logger,
                 ping_interval=None,
                 open_timeout=WS_OPEN_TIMEOUT,
                 close_timeout=WS_CLOSE_TIMEOUT,
@@ -1044,13 +1051,8 @@ class Web888Client:
 
             cfg_json = text[cfg_start:].strip()
 
-            # Log raw cfg for debugging format issues
-            logger.debug(f"Raw cfg message (first 200 chars): {cfg_json[:200]}")
-
             # URL decode if needed
             cfg_json = unquote(cfg_json)
-            logger.debug(f"Decoded cfg (first 500 chars): {cfg_json[:500]}")
-
             data = json.loads(cfg_json)
             logger.debug(f"Parsed cfg keys: {list(data.keys())[:20]}")
 

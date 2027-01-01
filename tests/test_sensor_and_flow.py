@@ -128,17 +128,8 @@ class _StatusResponse:
 
 
 class _Session:
-    def __init__(self, *_args, **_kwargs) -> None:
-        pass
-
     def get(self, _url: str, **_kwargs) -> _StatusResponse:
         return _StatusResponse()
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_exc) -> None:
-        return None
 
 
 @pytest.mark.parametrize(
@@ -146,7 +137,7 @@ class _Session:
     [(True, (True, "")), (False, (False, "invalid_auth")), ("hang", (False, "timeout"))],
 )
 async def test_connection_check_always_releases_the_admin_connection(
-    connect_result, expected
+    hass: HomeAssistant, connect_result, expected
 ) -> None:
     """Also on a timeout, so a failed setup does not hold the device's admin slot."""
     from custom_components.web888 import config_flow, web888_client
@@ -159,12 +150,12 @@ async def test_connection_check_always_releases_the_admin_connection(
         return connect_result
 
     with (
-        patch.object(config_flow.aiohttp, "ClientSession", _Session),
+        patch.object(config_flow, "async_get_clientsession", lambda _hass: _Session()),
         patch.object(web888_client.Web888Client, "connect", connect),
         patch.object(web888_client.Web888Client, "disconnect", disconnect),
         patch.object(config_flow, "CONNECTION_TIMEOUT", 0.05),
     ):
-        result = await config_flow.test_connection("192.0.2.10", 8073, "pw")
+        result = await config_flow.test_connection(hass, "192.0.2.10", 8073, "pw")
 
     assert result[0] is expected[0]
     if not expected[0]:

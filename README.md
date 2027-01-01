@@ -99,7 +99,9 @@ Configure via the UI - no YAML required:
 | Password | Admin password (enables WebSocket mode) | Optional |
 | MAC Address | For HA device registry linking | Optional |
 | Scan Interval | Update frequency (seconds) | 30 |
-| Enable Channels | Create per-channel sensors | False |
+| Enable Channels | Create per-channel sensors | True |
+
+To change the address, password or MAC address later, open the integration's menu (⋮) and select **Reconfigure**. Your sensors and their history are kept.
 
 ### Docker Bridge
 
@@ -181,6 +183,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 | Version | Type | Description |
 |---------|------|-------------|
+| 1.3.0 | Both | Reconfigure, options fix, no password in debug logs |
 | 1.2.4 | Both | Connection clean-up fixes: no brief "disconnected" at connect (Docker), failed attempts close their socket, clock changes no longer affect reconnects |
 | 1.2.3 | Both | Stable WebSocket connection (keepalive), secondary admin connections, corrected sensor state classes, Marketplace metadata |
 | 1.2.2 | Integration | WebSocket log noise reduction, exponential reconnect backoff |

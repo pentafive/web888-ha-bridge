@@ -44,6 +44,8 @@ logger:
     custom_components.web888: debug
 ```
 
+Before version 1.3.0, debug logging could write the admin password to the log. Remove it before you share a log from an older version.
+
 ### Options flow error (500 Internal Server Error)
 
 **Solution:** Update to latest version. This was fixed in recent releases.

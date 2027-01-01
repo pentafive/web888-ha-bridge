@@ -20,6 +20,22 @@
           "scan_interval": "How often to poll for updates (10-300 seconds)",
           "enable_channels": "Create sensors for each of the 12 RX channels"
         }
+      },
+      "reconfigure": {
+        "title": "Change the connection",
+        "description": "Your sensors and their history are kept.",
+        "data": {
+          "host": "Host IP Address",
+          "port": "Port",
+          "password": "Admin Password",
+          "mac": "MAC Address"
+        },
+        "data_description": {
+          "host": "IP address of your Web-888 (e.g., 192.168.1.100)",
+          "port": "WebSocket port, typically 8073",
+          "mac": "Device MAC address from Network admin tab (enables HA device linking)",
+          "password": "Leave empty to keep the current password. To stop using a password, choose HTTP only under Configure (the gear icon)."
+        }
       }
     },
     "error": {
@@ -31,7 +47,8 @@
       "unknown": "An unexpected error occurred."
     },
     "abort": {
-      "already_configured": "This Web-888 is already configured."
+      "already_configured": "This Web-888 is already configured.",
+      "reconfigure_successful": "The connection settings are saved."
     }
   },
   "options": {
@@ -43,13 +60,11 @@
           "mode": "Connection Mode",
           "enable_channels": "Enable Per-Channel Sensors",
           "enable_satellites": "Enable Per-Satellite Sensors",
-          "thermal_threshold": "Thermal Warning Threshold (°C)",
-          "pskr_callsign": "PSKReporter Callsign"
+          "thermal_threshold": "Thermal Warning Threshold (°C)"
         },
         "data_description": {
           "enable_satellites": "Create sensors for each tracked GPS satellite (up to 60 sensors)",
-          "thermal_threshold": "CPU temperature threshold for thermal warning (50-100°C)",
-          "pskr_callsign": "Your callsign for PSKReporter correlation (optional)"
+          "thermal_threshold": "CPU temperature threshold for thermal warning (50-100°C)"
         }
       }
     }
